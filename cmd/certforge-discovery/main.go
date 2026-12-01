@@ -308,6 +308,10 @@ func cmdAgent(args []string) {
 
 	log.Printf("[agent] starting %s — polling %s every %s", Version, opts.cfg.CertForgeURL, opts.cfg.PollInterval)
 
+	// Live checks started from CertGov's Inventory or Advisor ("Check which
+	// are live", run from this agent) are picked up within 30 seconds.
+	go liveCheckLoop(ctx, opts.cfg)
+
 	if certs, err := runScan(ctx, opts); err != nil {
 		log.Printf("[agent] scan error: %v", err)
 	} else {

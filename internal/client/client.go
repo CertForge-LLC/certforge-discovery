@@ -290,3 +290,41 @@ func (c *Client) post(path string, body []byte, out any) error {
 	}
 	return nil
 }
+
+// LiveCheckWork is a live check CertGov queued for this agent: hostnames to
+// TLS-check on port 443. RunID is empty when there is nothing to do.
+type LiveCheckWork struct {
+	RunID string   `json:"run_id"`
+	Hosts []string `json:"hosts"`
+}
+
+// LiveHostResult is what one hostname served.
+type LiveHostResult struct {
+	Host      string     `json:"host"`
+	Status    string     `json:"status"` // serving | unreachable
+	Serial    string     `json:"served_serial,omitempty"`
+	FP        string     `json:"served_fp,omitempty"`
+	NotBefore *time.Time `json:"not_before,omitempty"`
+	NotAfter  *time.Time `json:"not_after,omitempty"`
+	Issuer    string     `json:"issuer,omitempty"`
+	Addr      string     `json:"addr,omitempty"`
+	Error     string     `json:"error,omitempty"`
+}
+
+// ClaimLiveCheck asks CertGov for a live check queued for this agent.
+func (c *Client) ClaimLiveCheck() (*LiveCheckWork, error) {
+	var w LiveCheckWork
+	if err := c.get("/api/v1/discovery/live-check", &w); err != nil {
+		return nil, err
+	}
+	return &w, nil
+}
+
+// PostLiveCheck sends a batch of host results. done=true closes the run.
+func (c *Client) PostLiveCheck(runID string, results []LiveHostResult, done bool) error {
+	body, err := json.Marshal(map[string]any{"run_id": runID, "results": results, "done": done})
+	if err != nil {
+		return err
+	}
+	return c.post("/api/v1/discovery/live-check", body, nil)
+}

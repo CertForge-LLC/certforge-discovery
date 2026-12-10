@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/fingerprint"
 	"github.com/certforge-llc/certforge-discovery/internal/client"
 )
 
@@ -18,8 +19,9 @@ const tlsConcurrency = 50 // parallel TLS probes; each holds a connection for â‰
 // ScanTLSTarget connects to each host:port derived from target and returns
 // the leaf certificates presented. Handles single hostnames, IPs, and CIDR ranges.
 // knownCAs is optional: when non-empty, certs signed by those CAs are tagged IssuerType="internal_ca".
-// pqc controls the post-quantum readiness probes recorded on each cert.
-func ScanTLSTarget(ctx context.Context, target, ports string, knownCAs []*x509.Certificate, pqc PQCOptions) []client.Cert {
+// pqc controls the post-quantum readiness probes recorded on each cert, and fp
+// how the device or application serving it is identified (nil = not at all).
+func ScanTLSTarget(ctx context.Context, target, ports string, knownCAs []*x509.Certificate, pqc PQCOptions, fp *fingerprint.Options) []client.Cert {
 	portList := parsePorts(ports)
 	if len(portList) == 0 {
 		portList = []string{"443"}
@@ -56,7 +58,7 @@ func ScanTLSTarget(ctx context.Context, target, ports string, knownCAs []*x509.C
 			defer func() { <-sem }()
 			var found []client.Cert
 			for _, port := range portList {
-				found = append(found, probeTLS(ctx, h, port, knownCAs, pqc)...)
+				found = append(found, probeTLS(ctx, h, port, knownCAs, pqc, fp)...)
 			}
 			resultsCh <- result{idx: idx, certs: found}
 		}(i, host)
@@ -89,7 +91,7 @@ func ScanTLSTarget(ctx context.Context, target, ports string, knownCAs []*x509.C
 	return certs
 }
 
-func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certificate, pqc PQCOptions) []client.Cert {
+func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certificate, pqc PQCOptions, fp *fingerprint.Options) []client.Cert {
 	timeout := 2 * time.Second
 	if net.ParseIP(host) == nil {
 		timeout = 10 * time.Second
@@ -113,12 +115,12 @@ func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certifica
 		return nil
 	}
 	state := conn.(*tls.Conn).ConnectionState()
+	served := conn.RemoteAddr().String()
 	conn.Close()
-
-	var pqcInfo *client.PQCInfo
-	if pqc.Enabled && len(state.PeerCertificates) > 0 {
-		pqcInfo = probePQC(ctx, addr, host, state, timeout, pqc, isSameHost(host))
+	if len(state.PeerCertificates) == 0 {
+		return nil
 	}
+	pqcInfo, device := inspect(ctx, host, port, served, state, timeout, pqc, fp)
 
 	var certs []client.Cert
 	for _, cert := range state.PeerCertificates {
@@ -146,9 +148,37 @@ func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certifica
 			KeyAlgorithm: keyAlg,
 			KeyBits:      keyBits,
 			PQC:          pqcInfo,
+			Device:       device,
 		})
 	}
 	return certs
+}
+
+// inspect runs the checks that follow a handshake: post-quantum readiness and
+// what device or application is answering. They are the same for scan targets
+// and live checks. served is the ip:port that answered.
+func inspect(ctx context.Context, host, port, served string, state tls.ConnectionState, timeout time.Duration, pqc PQCOptions, fp *fingerprint.Options) (*client.PQCInfo, *fingerprint.Device) {
+	ip, _, _ := net.SplitHostPort(served)
+	var proc *fingerprint.Process
+	if fp != nil {
+		proc = endpointProcess(ip, port)
+	}
+	var info *client.PQCInfo
+	if pqc.Enabled {
+		if libs, ok := processLibs(proc); ok {
+			pqc.HostLibs = libs // the library that endpoint really uses, not all on the host
+		} else if proc != nil && proc.TLSLibrary != "" {
+			pqc.HostLibs = nil // it uses one we can't judge, so the others say nothing
+		}
+		info = probePQC(ctx, served, host, state, timeout, pqc, isSameHost(host) || isSameHost(ip))
+	}
+	if fp == nil {
+		return info, nil
+	}
+	d := fingerprint.Probe(ctx, fingerprint.Target{
+		Host: host, Port: port, Addr: served, Cert: state.PeerCertificates[0], Proc: proc,
+	}, *fp)
+	return info, &d
 }
 
 func expandTarget(target string) ([]string, error) {

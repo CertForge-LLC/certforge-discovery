@@ -35,6 +35,9 @@ type Config struct {
 	KnownInternalCAs []InternalCAConfig `yaml:"known_internal_cas"` // optional: classify certs signed by these CAs
 	DisablePQCProbe  bool               `yaml:"disable_pqc_probe"`  // skip post-quantum (ML-KEM) readiness handshakes
 	PQCMLDSA         bool               `yaml:"pqc_mldsa"`          // also probe whether endpoints accept ML-DSA signatures
+
+	DisableFingerprint bool `yaml:"disable_fingerprint"` // don't identify the device or application behind each endpoint
+	DisableHTTPProbe   bool `yaml:"disable_http_probe"`  // identify it without sending HTTP requests
 }
 
 // MTLSEndpoint returns the base URL for the mTLS API (separate port from the dashboard).

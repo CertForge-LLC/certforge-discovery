@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/fingerprint"
 	"github.com/certforge-llc/certforge-discovery/internal/client"
 	"github.com/certforge-llc/certforge-discovery/internal/config"
 	"github.com/certforge-llc/certforge-discovery/internal/output"
@@ -89,6 +90,8 @@ Scan flags:
                            Certificate Store, IIS, RDP, and netsh SSL bindings (Windows)
   -k8s                     Scan Kubernetes TLS secrets
   -k8s-namespace <ns>      Limit K8s scan to this namespace (repeatable; default: all namespaces)
+  -no-fingerprint          Don't identify the device or application behind each endpoint
+  -no-http-probe           Identify it without sending HTTP requests
   -out <file>              Write to file (.csv or .json); prints table to stdout if omitted
   -dry-run                 Print the JSON payload that would be sent to CertForge; do not post
   -config <path>           Config file (default: ~/.certforge-discovery/config.yaml)
@@ -310,7 +313,7 @@ func cmdAgent(args []string) {
 
 	// Live checks started from CertGov's Inventory or Advisor ("Check which
 	// are live", run from this agent) are picked up within 30 seconds.
-	go liveCheckLoop(ctx, opts.cfg)
+	go liveCheckLoop(ctx, opts)
 
 	if certs, err := runScan(ctx, opts); err != nil {
 		log.Printf("[agent] scan error: %v", err)
@@ -349,6 +352,8 @@ type scanOpts struct {
 	dryRun        bool
 	noPQC         bool // skip post-quantum readiness probes
 	pqcMLDSA      bool // also probe ML-DSA signature support
+	noFingerprint bool // don't identify what serves each endpoint
+	noHTTPProbe   bool // identify it without HTTP requests
 }
 
 type multiFlag []string
@@ -366,6 +371,8 @@ func parseScanFlags(cmd string, args []string) scanOpts {
 	dryRun   := fs.Bool("dry-run", false, "print JSON that would be sent to CertForge; do not post")
 	noPQC    := fs.Bool("no-pqc", false, "skip post-quantum readiness probes (extra TLS 1.3 handshakes per endpoint)")
 	pqcMLDSA := fs.Bool("pqc-mldsa", false, "also probe whether endpoints accept ML-DSA (post-quantum) certificates")
+	noFP     := fs.Bool("no-fingerprint", false, "don't identify the device or application behind each endpoint")
+	noHTTP   := fs.Bool("no-http-probe", false, "identify devices without sending HTTP requests (DNS, certificate, TLS and local process only)")
 
 	var domains, targets, k8sNamespaces multiFlag
 	fs.Var(&domains, "domain", "domain to scan via CT log (repeatable)")
@@ -385,6 +392,8 @@ func parseScanFlags(cmd string, args []string) scanOpts {
 		dryRun:        *dryRun,
 		noPQC:         *noPQC,
 		pqcMLDSA:      *pqcMLDSA,
+		noFingerprint: *noFP,
+		noHTTPProbe:   *noHTTP,
 	}
 
 	// Config is optional — only needed to talk to CertForge.
@@ -426,6 +435,33 @@ func newClient(cfg *config.Config) (*client.Client, error) {
 	return c, err
 }
 
+// pqcOptions merges the readiness flags with the config file.
+func (o scanOpts) pqcOptions() scan.PQCOptions {
+	pqc := scan.PQCOptions{Enabled: !o.noPQC, MLDSA: o.pqcMLDSA}
+	if o.cfg != nil {
+		pqc.Enabled = pqc.Enabled && !o.cfg.DisablePQCProbe
+		pqc.MLDSA = pqc.MLDSA || o.cfg.PQCMLDSA
+	}
+	return pqc
+}
+
+// fingerprintOptions returns how to identify devices, nil for not at all. The
+// HTTP probe runs unless the organization (org, from CertForge), the config
+// file or a flag turns it off.
+func (o scanOpts) fingerprintOptions(org *bool) *fingerprint.Options {
+	if o.noFingerprint || (o.cfg != nil && o.cfg.DisableFingerprint) {
+		return nil
+	}
+	httpProbe := fingerprint.DefaultHTTPProbe
+	if org != nil {
+		httpProbe = *org
+	}
+	if o.noHTTPProbe || (o.cfg != nil && o.cfg.DisableHTTPProbe) {
+		httpProbe = false
+	}
+	return &fingerprint.Options{HTTP: httpProbe, JARM: true, UserAgent: fingerprint.UserAgent(Version)}
+}
+
 // ── core scan logic ───────────────────────────────────────────────────────────
 
 const ingestBatchSize = 200
@@ -464,12 +500,14 @@ func runScan(ctx context.Context, opts scanOpts) ([]client.Cert, error) {
 	scanLocal := opts.scanLocal
 	scanK8s   := opts.scanK8s
 	var storagePaths []string
+	var orgHTTPProbe *bool // the organization's setting, when CertForge sent one
 
 	if cfClient != nil {
 		scanCfg, err := cfClient.GetConfig()
 		if err != nil {
 			log.Printf("[scan] could not fetch CertForge config: %v", err)
 		} else {
+			orgHTTPProbe = scanCfg.HTTPProbe
 			for _, d := range scanCfg.Domains {
 				domains = appendUniq(domains, d.Domain)
 				if d.ScanLocal {
@@ -489,19 +527,16 @@ func runScan(ctx context.Context, opts scanOpts) ([]client.Cert, error) {
 		storagePaths = opts.cfg.StoragePaths
 	}
 
-	pqc := scan.PQCOptions{Enabled: !opts.noPQC, MLDSA: opts.pqcMLDSA}
-	if opts.cfg != nil {
-		pqc.Enabled = pqc.Enabled && !opts.cfg.DisablePQCProbe
-		pqc.MLDSA = pqc.MLDSA || opts.cfg.PQCMLDSA
-	}
+	pqc := opts.pqcOptions()
+	fp := opts.fingerprintOptions(orgHTTPProbe)
 	if pqc.Enabled || scanLocal {
 		// TLS libraries on this host: they say whether same-host endpoints and
 		// locally stored certs could move to ML-KEM with a config change.
 		pqc.HostLibs = scan.DetectCryptoLibs()
 	}
 
-	log.Printf("[scan] %d domain(s), %d target(s), local=%v k8s=%v pqc=%v",
-		len(domains), len(targets), scanLocal, scanK8s, pqc.Enabled)
+	log.Printf("[scan] %d domain(s), %d target(s), local=%v k8s=%v pqc=%v fingerprint=%v http-probe=%v",
+		len(domains), len(targets), scanLocal, scanK8s, pqc.Enabled, fp != nil, fp != nil && fp.HTTP)
 
 	// CT log per domain.
 	for _, domain := range domains {
@@ -529,7 +564,7 @@ func runScan(ctx context.Context, opts scanOpts) ([]client.Cert, error) {
 			break
 		}
 		log.Printf("[scan] tls %s ports=%s", t.target, t.ports)
-		all = append(all, scan.ScanTLSTarget(ctx, t.target, t.ports, knownCAs, pqc)...)
+		all = append(all, scan.ScanTLSTarget(ctx, t.target, t.ports, knownCAs, pqc, fp)...)
 	}
 
 	// Local scan: filesystem paths (Linux/macOS) and Windows cert store + bindings.

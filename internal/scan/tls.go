@@ -18,7 +18,8 @@ const tlsConcurrency = 50 // parallel TLS probes; each holds a connection for â‰
 // ScanTLSTarget connects to each host:port derived from target and returns
 // the leaf certificates presented. Handles single hostnames, IPs, and CIDR ranges.
 // knownCAs is optional: when non-empty, certs signed by those CAs are tagged IssuerType="internal_ca".
-func ScanTLSTarget(ctx context.Context, target, ports string, knownCAs []*x509.Certificate) []client.Cert {
+// pqc controls the post-quantum readiness probes recorded on each cert.
+func ScanTLSTarget(ctx context.Context, target, ports string, knownCAs []*x509.Certificate, pqc PQCOptions) []client.Cert {
 	portList := parsePorts(ports)
 	if len(portList) == 0 {
 		portList = []string{"443"}
@@ -55,7 +56,7 @@ func ScanTLSTarget(ctx context.Context, target, ports string, knownCAs []*x509.C
 			defer func() { <-sem }()
 			var found []client.Cert
 			for _, port := range portList {
-				found = append(found, probeTLS(ctx, h, port, knownCAs)...)
+				found = append(found, probeTLS(ctx, h, port, knownCAs, pqc)...)
 			}
 			resultsCh <- result{idx: idx, certs: found}
 		}(i, host)
@@ -88,7 +89,7 @@ func ScanTLSTarget(ctx context.Context, target, ports string, knownCAs []*x509.C
 	return certs
 }
 
-func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certificate) []client.Cert {
+func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certificate, pqc PQCOptions) []client.Cert {
 	timeout := 2 * time.Second
 	if net.ParseIP(host) == nil {
 		timeout = 10 * time.Second
@@ -111,10 +112,16 @@ func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certifica
 		}
 		return nil
 	}
-	defer conn.Close()
+	state := conn.(*tls.Conn).ConnectionState()
+	conn.Close()
+
+	var pqcInfo *client.PQCInfo
+	if pqc.Enabled && len(state.PeerCertificates) > 0 {
+		pqcInfo = probePQC(ctx, addr, host, state, timeout, pqc, isSameHost(host))
+	}
 
 	var certs []client.Cert
-	for _, cert := range conn.(*tls.Conn).ConnectionState().PeerCertificates {
+	for _, cert := range state.PeerCertificates {
 		if cert.IsCA || cert.NotAfter.Before(time.Now()) {
 			continue
 		}
@@ -138,6 +145,7 @@ func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certifica
 			IssuerType:   issuerTypeFor(cert, knownCAs),
 			KeyAlgorithm: keyAlg,
 			KeyBits:      keyBits,
+			PQC:          pqcInfo,
 		})
 	}
 	return certs

@@ -169,6 +169,37 @@ type Cert struct {
 	IssuerType   string     `json:"issuer_type,omitempty"`  // "internal_ca" when signed by a known internal CA
 	KeyAlgorithm string     `json:"key_algorithm,omitempty"` // "rsa" | "ec" | "ed25519"
 	KeyBits      int        `json:"key_bits,omitempty"`      // e.g. 2048, 4096, 256, 384
+	PQC          *PQCInfo   `json:"pqc,omitempty"`           // post-quantum readiness of the endpoint/host serving this cert
+}
+
+// PQC readiness levels, from best to worst. Key exchange only: ML-DSA
+// certificate support is reported separately in PQCInfo.MLDSA.
+const (
+	PQCActive        = "pqc_active"     // endpoint negotiates a hybrid ML-KEM key exchange today
+	PQCConfigChange  = "config_change"  // TLS 1.3 and the TLS library has ML-KEM: enable it in config
+	PQCUpgradeNeeded = "upgrade_needed" // TLS 1.3, but the TLS library has no ML-KEM: upgrade it first
+	PQCTLS13NoPQC    = "tls13_no_pqc"   // TLS 1.3 without ML-KEM; library unknown (remote endpoint)
+	PQCLegacy        = "legacy"         // no TLS 1.3: ML-KEM is impossible until TLS 1.3 is on
+	PQCUnknown       = "unknown"
+)
+
+// PQCInfo describes how ready an endpoint (tls_scan) or host (local) is for
+// post-quantum TLS.
+type PQCInfo struct {
+	Readiness    string      `json:"readiness"`               // one of the PQC* constants
+	TLSVersion   string      `json:"tls_version,omitempty"`   // highest version the endpoint negotiated: "1.3", "1.2", ...
+	KeyExchange  string      `json:"key_exchange,omitempty"`  // group picked when offered a modern client's list (hybrid first)
+	HybridGroups []string    `json:"hybrid_groups,omitempty"` // PQ hybrid groups the endpoint accepted when offered alone
+	MLDSA        string      `json:"ml_dsa,omitempty"`        // accepted | rejected | inconclusive (only when probed)
+	CryptoLibs   []CryptoLib `json:"crypto_libs,omitempty"`   // TLS libraries found on the agent host (local / same-host endpoints)
+}
+
+// CryptoLib is a TLS library (shared or statically linked) found on the agent host.
+type CryptoLib struct {
+	Name    string `json:"name"`              // openssl | boringssl | libressl
+	Version string `json:"version,omitempty"` // e.g. "3.5.1"; BoringSSL has no versions
+	Path    string `json:"path"`
+	MLKEM   bool   `json:"ml_kem"` // library implements ML-KEM key exchange
 }
 
 // IngestResult is the response from POST /api/v1/discovery/ingest.

@@ -73,6 +73,8 @@ func TestIdentify(t *testing.T) {
 
 		// Nothing known.
 		{"unlisted server header", Signals{Headers: hdr("Server", "AcmeHTTP/2.1 beta")}, "AcmeHTTP 2.1", CategoryOther, Low, ""},
+		{"hostname in the server header", Signals{Headers: hdr("Server", "ip-10-124-5-228.us-west-2.compute.internal")}, Unknown, "", "", ""},
+		{"short hostname in the server header", Signals{Headers: hdr("Server", "ip-10-124-5-228")}, Unknown, "", "", ""},
 		{"nothing", Signals{}, Unknown, "", "", ""},
 	} {
 		d := Identify(c.s)

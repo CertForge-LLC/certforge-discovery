@@ -64,9 +64,21 @@ func startTLS(t *testing.T, cfg *tls.Config) string {
 	return port
 }
 
+const pqcTestTimeout = 2 * time.Second
+
+func handshakeState(t *testing.T, addr string) tls.ConnectionState {
+	t.Helper()
+	c, err := tls.Dial("tcp", addr, &tls.Config{InsecureSkipVerify: true}) //nolint:gosec
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return c.ConnectionState()
+}
+
 func scanOne(t *testing.T, port string, opts PQCOptions) *client.PQCInfo {
 	t.Helper()
-	certs := probeTLS(context.Background(), "127.0.0.1", port, nil, opts)
+	certs := probeTLS(context.Background(), "127.0.0.1", port, nil, opts, nil)
 	if len(certs) != 1 {
 		t.Fatalf("got %d certs, want 1", len(certs))
 	}
@@ -143,7 +155,7 @@ func TestPQCLegacy(t *testing.T) {
 
 func TestPQCDisabled(t *testing.T) {
 	port := startTLS(t, &tls.Config{})
-	certs := probeTLS(context.Background(), "127.0.0.1", port, nil, PQCOptions{})
+	certs := probeTLS(context.Background(), "127.0.0.1", port, nil, PQCOptions{}, nil)
 	if len(certs) != 1 || certs[0].PQC != nil {
 		t.Fatalf("want 1 cert without PQC info, got %+v", certs)
 	}

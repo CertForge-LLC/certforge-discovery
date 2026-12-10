@@ -122,7 +122,29 @@ certforge-discovery agent
 -dry-run               Print the JSON payload without posting to CertForge
 -no-pqc                Skip the post-quantum readiness handshakes
 -pqc-mldsa             Also check whether endpoints accept ML-DSA (post-quantum) certificates
+-no-fingerprint        Don't identify the device or application behind each endpoint
+-no-http-probe         Identify it without sending HTTP requests
 ```
+
+## Device identification
+
+Every TLS-scanned endpoint is labelled with what is answering on it, such as "Cloudflare CDN", "F5 BIG-IP", "FortiGate", "nginx 1.24.0" or "Microsoft IIS 10.0", with a confidence level and the evidence behind it. It is sent as `device` and shown in the `SERVED BY` column. Scan targets and the live checks CertGov hands to the agent both do this, and CertGov's own public scan uses the same code and signature table ([`fingerprint/`](fingerprint/)).
+
+| Check | What it looks at |
+|-------|------------------|
+| DNS and address | The host's alias (CNAME) chain, and the address ranges Cloudflare, CloudFront and Fastly publish |
+| Certificate | Subject and issuer of vendor default certificates (Fortinet, BIG-IP, Palo Alto, Sophos and others) |
+| HTTP | One `HEAD /`. Only if that doesn't settle it, the page title and favicon of `/`. Redirects are followed once and only on the same host. The User-Agent is `CertGov-Discovery/<version> (+https://certgov.app)`. |
+| TLS fingerprint | [JARM](https://github.com/salesforce/jarm), ten handshakes that are never completed. Only a hint: it never gives more than low confidence. |
+| Process (agent's own host only) | Which program owns the port, its version, and the TLS library it uses. Linux, macOS and Windows; needs root or Administrator to see other users' processes. Programs are identified by reading their files, never by running them. Follows Docker's port forwarding into the container on Linux. |
+
+**Confidence.** `high`: something only that product does, or two independent signs. `medium`: one sign that could have another cause, such as a `Server` header passed along by something in front. `low`: a hint.
+
+**Front doors.** A CDN or load balancer is what terminates TLS, so it is the label. What is behind it goes in `backend`, and is `Unknown` unless the backend's own marks come through.
+
+**Turning it off.** CertGov has an organization setting for the HTTP probe, which the agent follows. On the agent, `disable_http_probe: true` or `-no-http-probe` turns it off as well, and `disable_fingerprint: true` or `-no-fingerprint` turns off identification altogether.
+
+**Adding a product.** Append an entry to `fingerprint/signatures.go`. `fingerprint/refresh-ipranges.sh` updates the address ranges.
 
 ## Post-quantum (PQC) readiness
 
@@ -139,7 +161,7 @@ Every TLS-scanned endpoint also gets a post-quantum readiness level, sent to Cer
 How it works:
 
 - **Network probe.** After the normal handshake, the agent makes one extra TLS 1.3 handshake per hybrid group, offering only that group. Servers that answer with a HelloRetryRequest for the group count as supporting it. TLS 1.2 endpoints get no extra handshakes.
-- **TLS libraries on the agent host.** The agent looks for `libcrypto`/`libssl`, and for `nginx`, `haproxy`, `envoy` and `openssl` binaries that may link a library statically, and reads their version strings. These describe endpoints on the same host (`localhost`, a loopback address, or one of the host's own IPs) and certs found by `-local`. Linux only.
+- **TLS libraries on the agent host.** The agent looks for `libcrypto`/`libssl`, and for `nginx`, `haproxy`, `envoy` and `openssl` binaries that may link a library statically, and reads their version strings. These describe endpoints on the same host (`localhost`, a loopback address, or one of the host's own IPs) and certs found by `-local`. Linux only. When the agent can see which process owns the port, the library that process really uses is reported instead.
 - **ML-DSA certificates (`-pqc-mldsa`, off by default).** The agent sends a ClientHello that offers only ML-DSA signature schemes. Servers choose their certificate before replying, so a ServerHello means the server has an ML-DSA certificate (`accepted`) and an alert means it doesn't (`rejected`). A second hello with a made-up scheme catches servers that ignore the offer (`inconclusive`).
 
 Set `disable_pqc_probe: true` or `pqc_mldsa: true` in the config file to make these the defaults for the agent.
@@ -185,6 +207,11 @@ storage_paths:           # additional filesystem paths to scan (beyond the defau
 
 disable_pqc_probe: false # skip the extra ML-KEM handshakes on TLS 1.3 endpoints
 pqc_mldsa: false         # also check whether endpoints accept ML-DSA certificates
+
+# ── Device identification ─────────────────────────────────────────────────────
+
+disable_http_probe: false   # identify devices without sending HTTP requests
+disable_fingerprint: false  # don't identify the device or application at all
 ```
 
 **Local filesystem scan paths:** by default the agent scans `/etc/ssl/certs`, `/etc/nginx/ssl`, `/etc/nginx/certs`, `/etc/apache2/ssl`, `/etc/httpd/ssl`, `/etc/letsencrypt/live`, `/etc/letsencrypt/archive`, and `/etc/pki/tls/certs`. `/etc/ssl/private` is intentionally excluded — it contains private keys, not certificates.
@@ -417,11 +444,12 @@ When a CertForge account is configured, the agent posts **certificate metadata o
 | `seen_deployed` | `true` | Whether a live TLS handshake confirmed it |
 | `eku` | `["TLS Web Server Authentication"]` | Extended key usages |
 | `pqc` | `{"readiness": "config_change", "tls_version": "1.3", "key_exchange": "X25519", "crypto_libs": [{"name": "openssl", "version": "3.5.1", "path": "/usr/lib64/libcrypto.so.3", "ml_kem": true}]}` | Post-quantum readiness (see [above](#post-quantum-pqc-readiness)); `crypto_libs` only for same-host endpoints and local certs |
+| `device` | `{"label": "nginx 1.24.0", "vendor": "F5", "product": "nginx", "version": "1.24.0", "category": "web_server", "confidence": "high", "evidence": ["Process on the port: nginx 1.24.0"], "process": {"name": "nginx", "path": "/usr/sbin/nginx", "tls_library": "openssl", "tls_library_version": "3.0.13"}}` | What serves the cert (see [above](#device-identification)); `process` only for endpoints on the agent's own host |
 
 **Never read or transmitted:**
 - Private keys or key material of any kind
-- Plaintext traffic or HTTP request/response bodies
-- Filesystem contents beyond recognized certificate file formats. For PQC readiness the agent also reads TLS library and server binaries to find their version strings; only the library name, version, path and ML-KEM support are sent.
+- Anyone's traffic. For device identification the agent makes its own request to `/` and the favicon, and sends only the matching headers, the page title, a hash of the favicon, cookie names (never values) and redirect paths (never query strings).
+- Filesystem contents beyond recognized certificate file formats. For PQC readiness and device identification the agent also reads TLS library and server binaries to find their version strings; only the library name, version, path and ML-KEM support are sent.
 - Kubernetes secrets other than `kubernetes.io/tls` type (and even those: only the `tls.crt` field, never `tls.key`)
 
 ### Inspect before you trust: `-dry-run`

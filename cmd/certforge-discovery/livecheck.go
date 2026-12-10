@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/certforge-llc/certforge-discovery/internal/client"
-	"github.com/certforge-llc/certforge-discovery/internal/config"
 	"github.com/certforge-llc/certforge-discovery/internal/scan"
 )
 
@@ -19,8 +18,8 @@ const (
 
 // liveCheckLoop asks CertGov every 30 seconds whether someone started a
 // "Check which are live" run for this agent, and runs it.
-func liveCheckLoop(ctx context.Context, cfg *config.Config) {
-	c, err := newClient(cfg)
+func liveCheckLoop(ctx context.Context, opts scanOpts) {
+	c, err := newClient(opts.cfg)
 	if err != nil {
 		log.Printf("[live] client setup failed, live checks disabled: %v", err)
 		return
@@ -38,7 +37,7 @@ func liveCheckLoop(ctx context.Context, cfg *config.Config) {
 				lastErr = err.Error()
 			}
 		} else if lastErr = ""; work.RunID != "" {
-			runLiveCheck(ctx, c, work)
+			runLiveCheck(ctx, c, work, opts)
 		}
 		select {
 		case <-ctx.Done():
@@ -48,7 +47,11 @@ func liveCheckLoop(ctx context.Context, cfg *config.Config) {
 	}
 }
 
-func runLiveCheck(ctx context.Context, c *client.Client, work *client.LiveCheckWork) {
+func runLiveCheck(ctx context.Context, c *client.Client, work *client.LiveCheckWork, opts scanOpts) {
+	pqc, fp := opts.pqcOptions(), opts.fingerprintOptions(work.HTTPProbe)
+	if pqc.Enabled {
+		pqc.HostLibs = scan.DetectCryptoLibs()
+	}
 	log.Printf("[live] run %s: checking %d host(s)", work.RunID, len(work.Hosts))
 	start := time.Now()
 	jobs := make(chan string)
@@ -59,7 +62,7 @@ func runLiveCheck(ctx context.Context, c *client.Client, work *client.LiveCheckW
 		go func() {
 			defer wg.Done()
 			for h := range jobs {
-				out <- scan.CheckLiveHost(ctx, h)
+				out <- scan.CheckLiveHost(ctx, h, pqc, fp)
 			}
 		}()
 	}

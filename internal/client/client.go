@@ -11,6 +11,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/certforge-llc/certforge-discovery/fingerprint"
 )
 
 // Client talks to the CertForge discovery API.
@@ -130,6 +132,10 @@ func ListRegions(baseURL string) ([]Region, error) {
 type ScanConfig struct {
 	Domains []DomainConfig `json:"domains"`
 	Targets []TargetConfig `json:"targets"`
+
+	// HTTPProbe is the organization's switch for the HTTP probe used to
+	// identify devices. nil from servers that don't have the setting.
+	HTTPProbe *bool `json:"http_probe"`
 }
 
 type DomainConfig struct {
@@ -170,6 +176,9 @@ type Cert struct {
 	KeyAlgorithm string     `json:"key_algorithm,omitempty"` // "rsa" | "ec" | "ed25519"
 	KeyBits      int        `json:"key_bits,omitempty"`      // e.g. 2048, 4096, 256, 384
 	PQC          *PQCInfo   `json:"pqc,omitempty"`           // post-quantum readiness of the endpoint/host serving this cert
+
+	// Device is what serves this cert (tls_scan only).
+	Device *fingerprint.Device `json:"device,omitempty"`
 }
 
 // PQC readiness levels, from best to worst. Key exchange only: ML-DSA
@@ -325,8 +334,9 @@ func (c *Client) post(path string, body []byte, out any) error {
 // LiveCheckWork is a live check CertGov queued for this agent: hostnames to
 // TLS-check on port 443. RunID is empty when there is nothing to do.
 type LiveCheckWork struct {
-	RunID string   `json:"run_id"`
-	Hosts []string `json:"hosts"`
+	RunID     string   `json:"run_id"`
+	Hosts     []string `json:"hosts"`
+	HTTPProbe *bool    `json:"http_probe"` // see ScanConfig
 }
 
 // LiveHostResult is what one hostname served.
@@ -340,6 +350,9 @@ type LiveHostResult struct {
 	Issuer    string     `json:"issuer,omitempty"`
 	Addr      string     `json:"addr,omitempty"`
 	Error     string     `json:"error,omitempty"`
+
+	PQC    *PQCInfo            `json:"pqc,omitempty"`
+	Device *fingerprint.Device `json:"device,omitempty"`
 }
 
 // ClaimLiveCheck asks CertGov for a live check queued for this agent.

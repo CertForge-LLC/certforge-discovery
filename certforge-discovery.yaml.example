@@ -69,3 +69,12 @@ storage_paths: []
 # known_internal_cas:
 #   - cert: /etc/ssl/private/corp-ca.crt   # PEM CA certificate
 #     label: "Corp Internal CA"
+
+# ─── Device identification (optional) ─────────────────────────────────────────
+#
+# Each TLS endpoint is labelled with what serves it (nginx, F5 BIG-IP,
+# Cloudflare, ...). Part of that is one HTTP request, sometimes three, to the
+# endpoint. Your organization can turn the HTTP part off in CertGov; these turn
+# it off on this agent only.
+# disable_http_probe: true    # no HTTP requests
+# disable_fingerprint: true   # no device identification at all

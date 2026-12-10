@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/fingerprint"
 	"github.com/certforge-llc/certforge-discovery/internal/client"
 )
 
@@ -56,15 +57,17 @@ func writeTable(w io.Writer, certs []client.Cert) error {
 		wSource  = 10
 		wStatus  = 10
 		wPQC     = 14
+		wDevice  = 28
 	)
 
-	header := fmt.Sprintf("%-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
+	header := fmt.Sprintf("%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
 		wSubject, "SUBJECT",
 		wIssuer, "ISSUER",
 		wExpiry, "EXPIRES",
 		wSource, "SOURCE",
 		wStatus, "STATUS",
 		wPQC, "PQC",
+		wDevice, "SERVED BY",
 	)
 	fmt.Fprintln(w, header)
 	fmt.Fprintln(w, strings.Repeat("─", len(header)))
@@ -90,13 +93,14 @@ func writeTable(w io.Writer, certs []client.Cert) error {
 		subject := truncate(c.Subject, wSubject)
 		issuer := truncate(shortIssuer(c.Issuer), wIssuer)
 
-		fmt.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n",
+		fmt.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n",
 			wSubject, subject,
 			wIssuer, issuer,
 			wExpiry, expiry,
 			wSource, c.Source,
 			wStatus, status,
 			wPQC, pqcReadiness(c),
+			wDevice, truncate(servedBy(c), wDevice),
 		)
 	}
 
@@ -182,6 +186,7 @@ func writeCSV(w io.Writer, certs []client.Cert) error {
 		"Not Before", "Not After", "Days Until Expiry",
 		"Source", "Source Detail", "Seen Deployed", "EKU", "Fingerprint",
 		"PQC Readiness", "TLS Version", "Key Exchange", "PQC Hybrid Groups", "ML-DSA",
+		"Served By", "Served By Confidence", "Served By Category", "Backend", "Served By Evidence",
 	})
 	now := time.Now()
 	for _, c := range certs {
@@ -207,6 +212,11 @@ func writeCSV(w io.Writer, certs []client.Cert) error {
 			pqcCol(c, func(p *client.PQCInfo) string { return p.KeyExchange }),
 			pqcCol(c, func(p *client.PQCInfo) string { return strings.Join(p.HybridGroups, ";") }),
 			pqcCol(c, func(p *client.PQCInfo) string { return p.MLDSA }),
+			servedBy(c),
+			deviceCol(c, func(d *fingerprint.Device) string { return d.Confidence }),
+			deviceCol(c, func(d *fingerprint.Device) string { return d.Category }),
+			deviceCol(c, func(d *fingerprint.Device) string { return d.Backend }),
+			deviceCol(c, func(d *fingerprint.Device) string { return strings.Join(d.Evidence, "; ") }),
 		})
 	}
 	cw.Flush()
@@ -228,6 +238,17 @@ func pqcCol(c client.Cert, f func(*client.PQCInfo) string) string {
 		return ""
 	}
 	return f(c.PQC)
+}
+
+func servedBy(c client.Cert) string {
+	return deviceCol(c, func(d *fingerprint.Device) string { return d.Label })
+}
+
+func deviceCol(c client.Cert, f func(*fingerprint.Device) string) string {
+	if c.Device == nil {
+		return ""
+	}
+	return f(c.Device)
 }
 
 func shortIssuer(issuer string) string {

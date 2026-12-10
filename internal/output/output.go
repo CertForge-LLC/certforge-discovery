@@ -135,8 +135,8 @@ func writeTable(w io.Writer, certs []client.Cert) error {
 
 // pqcLabels are the readiness levels in report order with their table labels.
 var pqcLabels = []struct{ key, label string }{
-	{client.PQCActive, "PQC active"},
-	{client.PQCConfigChange, "ready with a config change"},
+	{client.PQCActive, "PQC ready"},
+	{client.PQCConfigChange, "config change needed"},
 	{client.PQCUpgradeNeeded, "TLS library upgrade needed"},
 	{client.PQCTLS13NoPQC, "TLS 1.3 without ML-KEM"},
 	{client.PQCLegacy, "legacy (no TLS 1.3)"},
@@ -150,7 +150,7 @@ func pqcReadiness(c client.Cert) string {
 }
 
 // pqcSummary counts endpoints (not certs) by readiness, e.g.
-// "PQC readiness (3 endpoints): 1 PQC active  •  2 legacy (no TLS 1.3)".
+// "PQC readiness (3 endpoints): 1 PQC ready  •  2 legacy (no TLS 1.3)".
 func pqcSummary(certs []client.Cert) string {
 	counts := map[string]int{}
 	seen := map[string]bool{}

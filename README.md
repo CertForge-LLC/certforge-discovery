@@ -130,7 +130,7 @@ Every TLS-scanned endpoint also gets a post-quantum readiness level, sent to Cer
 
 | Readiness | Meaning |
 |-----------|---------|
-| `pqc_active` | The endpoint completes a TLS 1.3 handshake using a hybrid ML-KEM key exchange (X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024) when a client offers only that. It is quantum-safe for key exchange today. |
+| `pqc_active` | The endpoint completes a TLS 1.3 handshake using a hybrid ML-KEM key exchange (X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024) when a client offers only that. It is quantum-safe for key exchange today; the certificate itself is still classic RSA/ECDSA. CertGov shows this as "PQC Ready". |
 | `config_change` | TLS 1.3 without ML-KEM, but the TLS library on the host has ML-KEM (OpenSSL 3.5+, or a BoringSSL build with X25519MLKEM768). Turning it on is a config change. |
 | `upgrade_needed` | TLS 1.3 without ML-KEM, and the host's TLS library has no ML-KEM (for example OpenSSL 3.0 to 3.4). Upgrade the library first. |
 | `tls13_no_pqc` | TLS 1.3 without ML-KEM, and the library is unknown because the endpoint is on another machine. Run the agent on that host to split this into `config_change` or `upgrade_needed`. |

@@ -231,7 +231,12 @@ func label(product, version string) string {
 	return product + " " + version
 }
 
-var reServerToken = regexp.MustCompile(`^([A-Za-z][\w.+-]{1,30})(?:/(\d[\w.-]{0,20}))?`)
+// reServerToken reads a product name out of a Server header. Some servers put
+// their own hostname there; a dot in the name, or AWS's ip-10-0-0-1, is not a product.
+var (
+	reServerToken = regexp.MustCompile(`^([A-Za-z][\w+-]{1,30})(?:/(\d[\w.-]{0,20}))?(?:$|[\s(;,])`)
+	reHostToken   = regexp.MustCompile(`(?i)^ip(-\d+){4}`)
+)
 
 // unmatched names an endpoint by what it says about itself when no signature
 // matches: its process, or its Server header.
@@ -243,7 +248,7 @@ func unmatched(d *Device, s Signals) {
 		return
 	}
 	if v := s.Headers.Get("Server"); v != "" {
-		if m := reServerToken.FindStringSubmatch(v); m != nil {
+		if m := reServerToken.FindStringSubmatch(v); m != nil && !reHostToken.MatchString(v) {
 			d.Product, d.Version, d.Category, d.Confidence = m[1], m[2], CategoryOther, Low
 			d.Label = label(d.Product, d.Version)
 			d.Evidence = []string{"Server header: " + clip(v)}

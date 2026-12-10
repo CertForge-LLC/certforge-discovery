@@ -33,6 +33,8 @@ type Config struct {
 	KubeConfig       string             `yaml:"kubeconfig"`         // path to kubeconfig; empty = in-cluster
 	K8sNamespaces    []string           `yaml:"k8s_namespaces"`     // namespaces to scan; empty = all
 	KnownInternalCAs []InternalCAConfig `yaml:"known_internal_cas"` // optional: classify certs signed by these CAs
+	DisablePQCProbe  bool               `yaml:"disable_pqc_probe"`  // skip post-quantum (ML-KEM) readiness handshakes
+	PQCMLDSA         bool               `yaml:"pqc_mldsa"`          // also probe whether endpoints accept ML-DSA signatures
 }
 
 // MTLSEndpoint returns the base URL for the mTLS API (separate port from the dashboard).

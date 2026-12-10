@@ -120,7 +120,29 @@ certforge-discovery agent
 -k8s-namespace <ns>    Limit K8s scan to this namespace (repeatable; default: all namespaces)
 -out <file>            Write to file (.csv or .json); stdout table if omitted
 -dry-run               Print the JSON payload without posting to CertForge
+-no-pqc                Skip the post-quantum readiness handshakes
+-pqc-mldsa             Also check whether endpoints accept ML-DSA (post-quantum) certificates
 ```
+
+## Post-quantum (PQC) readiness
+
+Every TLS-scanned endpoint also gets a post-quantum readiness level, sent to CertForge as `pqc.readiness` and shown in the `PQC` column of the table and CSV output.
+
+| Readiness | Meaning |
+|-----------|---------|
+| `pqc_active` | The endpoint completes a TLS 1.3 handshake using a hybrid ML-KEM key exchange (X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024) when a client offers only that. It is quantum-safe for key exchange today. |
+| `config_change` | TLS 1.3 without ML-KEM, but the TLS library on the host has ML-KEM (OpenSSL 3.5+, or a BoringSSL build with X25519MLKEM768). Turning it on is a config change. |
+| `upgrade_needed` | TLS 1.3 without ML-KEM, and the host's TLS library has no ML-KEM (for example OpenSSL 3.0 to 3.4). Upgrade the library first. |
+| `tls13_no_pqc` | TLS 1.3 without ML-KEM, and the library is unknown because the endpoint is on another machine. Run the agent on that host to split this into `config_change` or `upgrade_needed`. |
+| `legacy` | No TLS 1.3. ML-KEM needs TLS 1.3, so enable that first. |
+
+How it works:
+
+- **Network probe.** After the normal handshake, the agent makes one extra TLS 1.3 handshake per hybrid group, offering only that group. Servers that answer with a HelloRetryRequest for the group count as supporting it. TLS 1.2 endpoints get no extra handshakes.
+- **TLS libraries on the agent host.** The agent looks for `libcrypto`/`libssl`, and for `nginx`, `haproxy`, `envoy` and `openssl` binaries that may link a library statically, and reads their version strings. These describe endpoints on the same host (`localhost`, a loopback address, or one of the host's own IPs) and certs found by `-local`. Linux only.
+- **ML-DSA certificates (`-pqc-mldsa`, off by default).** The agent sends a ClientHello that offers only ML-DSA signature schemes. Servers choose their certificate before replying, so a ServerHello means the server has an ML-DSA certificate (`accepted`) and an alert means it doesn't (`rejected`). A second hello with a made-up scheme catches servers that ignore the offer (`inconclusive`).
+
+Set `disable_pqc_probe: true` or `pqc_mldsa: true` in the config file to make these the defaults for the agent.
 
 ## Configuration
 
@@ -158,6 +180,11 @@ k8s_namespaces:          # namespaces to scan; leave empty to scan all namespace
   - production
 storage_paths:           # additional filesystem paths to scan (beyond the defaults)
   - /opt/app/certs
+
+# ── Post-quantum readiness ────────────────────────────────────────────────────
+
+disable_pqc_probe: false # skip the extra ML-KEM handshakes on TLS 1.3 endpoints
+pqc_mldsa: false         # also check whether endpoints accept ML-DSA certificates
 ```
 
 **Local filesystem scan paths:** by default the agent scans `/etc/ssl/certs`, `/etc/nginx/ssl`, `/etc/nginx/certs`, `/etc/apache2/ssl`, `/etc/httpd/ssl`, `/etc/letsencrypt/live`, `/etc/letsencrypt/archive`, and `/etc/pki/tls/certs`. `/etc/ssl/private` is intentionally excluded — it contains private keys, not certificates.
@@ -389,11 +416,12 @@ When a CertForge account is configured, the agent posts **certificate metadata o
 | `source_detail` | `192.168.1.50:443` | Specific endpoint or path |
 | `seen_deployed` | `true` | Whether a live TLS handshake confirmed it |
 | `eku` | `["TLS Web Server Authentication"]` | Extended key usages |
+| `pqc` | `{"readiness": "config_change", "tls_version": "1.3", "key_exchange": "X25519", "crypto_libs": [{"name": "openssl", "version": "3.5.1", "path": "/usr/lib64/libcrypto.so.3", "ml_kem": true}]}` | Post-quantum readiness (see [above](#post-quantum-pqc-readiness)); `crypto_libs` only for same-host endpoints and local certs |
 
 **Never read or transmitted:**
 - Private keys or key material of any kind
 - Plaintext traffic or HTTP request/response bodies
-- Filesystem contents beyond recognized certificate file formats
+- Filesystem contents beyond recognized certificate file formats. For PQC readiness the agent also reads TLS library and server binaries to find their version strings; only the library name, version, path and ML-KEM support are sent.
 - Kubernetes secrets other than `kubernetes.io/tls` type (and even those: only the `tls.crt` field, never `tls.key`)
 
 ### Inspect before you trust: `-dry-run`

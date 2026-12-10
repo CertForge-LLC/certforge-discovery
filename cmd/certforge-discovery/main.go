@@ -347,6 +347,8 @@ type scanOpts struct {
 	scanK8s       bool
 	k8sNamespaces []string // empty = all namespaces
 	dryRun        bool
+	noPQC         bool // skip post-quantum readiness probes
+	pqcMLDSA      bool // also probe ML-DSA signature support
 }
 
 type multiFlag []string
@@ -362,6 +364,8 @@ func parseScanFlags(cmd string, args []string) scanOpts {
 	local    := fs.Bool("local", false, "scan local filesystem")
 	k8s      := fs.Bool("k8s", false, "scan Kubernetes TLS secrets")
 	dryRun   := fs.Bool("dry-run", false, "print JSON that would be sent to CertForge; do not post")
+	noPQC    := fs.Bool("no-pqc", false, "skip post-quantum readiness probes (extra TLS 1.3 handshakes per endpoint)")
+	pqcMLDSA := fs.Bool("pqc-mldsa", false, "also probe whether endpoints accept ML-DSA (post-quantum) certificates")
 
 	var domains, targets, k8sNamespaces multiFlag
 	fs.Var(&domains, "domain", "domain to scan via CT log (repeatable)")
@@ -379,6 +383,8 @@ func parseScanFlags(cmd string, args []string) scanOpts {
 		scanK8s:       *k8s,
 		k8sNamespaces: []string(k8sNamespaces),
 		dryRun:        *dryRun,
+		noPQC:         *noPQC,
+		pqcMLDSA:      *pqcMLDSA,
 	}
 
 	// Config is optional — only needed to talk to CertForge.
@@ -483,8 +489,19 @@ func runScan(ctx context.Context, opts scanOpts) ([]client.Cert, error) {
 		storagePaths = opts.cfg.StoragePaths
 	}
 
-	log.Printf("[scan] %d domain(s), %d target(s), local=%v k8s=%v",
-		len(domains), len(targets), scanLocal, scanK8s)
+	pqc := scan.PQCOptions{Enabled: !opts.noPQC, MLDSA: opts.pqcMLDSA}
+	if opts.cfg != nil {
+		pqc.Enabled = pqc.Enabled && !opts.cfg.DisablePQCProbe
+		pqc.MLDSA = pqc.MLDSA || opts.cfg.PQCMLDSA
+	}
+	if pqc.Enabled || scanLocal {
+		// TLS libraries on this host: they say whether same-host endpoints and
+		// locally stored certs could move to ML-KEM with a config change.
+		pqc.HostLibs = scan.DetectCryptoLibs()
+	}
+
+	log.Printf("[scan] %d domain(s), %d target(s), local=%v k8s=%v pqc=%v",
+		len(domains), len(targets), scanLocal, scanK8s, pqc.Enabled)
 
 	// CT log per domain.
 	for _, domain := range domains {
@@ -512,7 +529,7 @@ func runScan(ctx context.Context, opts scanOpts) ([]client.Cert, error) {
 			break
 		}
 		log.Printf("[scan] tls %s ports=%s", t.target, t.ports)
-		all = append(all, scan.ScanTLSTarget(ctx, t.target, t.ports, knownCAs)...)
+		all = append(all, scan.ScanTLSTarget(ctx, t.target, t.ports, knownCAs, pqc)...)
 	}
 
 	// Local scan: filesystem paths (Linux/macOS) and Windows cert store + bindings.
@@ -520,7 +537,15 @@ func runScan(ctx context.Context, opts scanOpts) ([]client.Cert, error) {
 	// ScanLocalFS finds nothing on Windows (Linux paths don't exist there).
 	if scanLocal {
 		log.Printf("[scan] local filesystem")
-		all = append(all, scan.ScanLocalFS(storagePaths, knownCAs)...)
+		localCerts := scan.ScanLocalFS(storagePaths, knownCAs)
+		if len(pqc.HostLibs) > 0 {
+			info := &client.PQCInfo{CryptoLibs: pqc.HostLibs}
+			info.Readiness = scan.Readiness(info)
+			for i := range localCerts {
+				localCerts[i].PQC = info
+			}
+		}
+		all = append(all, localCerts...)
 		all = append(all, scan.ScanWindowsLocal(knownCAs)...)
 	}
 

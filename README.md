@@ -146,6 +146,16 @@ Every TLS-scanned endpoint is labelled with what is answering on it, such as "Cl
 
 **Adding a product.** Append an entry to `fingerprint/signatures.go`. `fingerprint/refresh-ipranges.sh` updates the address ranges.
 
+## CA chain
+
+Every certificate the agent finds is sent with the CAs above it and their key types, as `ca_chain`. CertGov uses it to find certificates that chain to a CA with an ECDSA P-256 key, which Chrome stops trusting on 2027-03-15.
+
+- **Scanned endpoints:** the chain the server sends.
+- **Certificate files and Kubernetes secrets:** the intermediates in the same file. With only the certificate, the issuing CA's key is read from its signature.
+- **Windows certificate store:** the issuing CA's key, from the certificate's signature.
+
+Public CAs are recognised with Mozilla's root list, which is built into the agent. The machine's own trust store is not used, so a private root installed there is not mistaken for a public one.
+
 ## Post-quantum (PQC) readiness
 
 Every TLS-scanned endpoint also gets a post-quantum readiness level, sent to CertForge as `pqc.readiness` and shown in the `PQC` column of the table and CSV output.

@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/cachain"
 	"github.com/certforge-llc/certforge-discovery/internal/client"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	k8sclient "k8s.io/client-go/kubernetes"
@@ -86,6 +87,7 @@ type secretItem struct {
 }
 
 func parseK8sCert(certPEM []byte, ref string, knownCAs []*x509.Certificate) []client.Cert {
+	all := cachain.ParsePEM(certPEM)
 	var certs []client.Cert
 	for {
 		block, rest := pem.Decode(certPEM)
@@ -103,6 +105,7 @@ func parseK8sCert(certPEM []byte, ref string, knownCAs []*x509.Certificate) []cl
 		nb := cert.NotBefore
 		na := cert.NotAfter
 		keyAlg, keyBits := certKeyInfo(cert)
+		chain := cachain.FromFile(cert, all)
 		certs = append(certs, client.Cert{
 			Fingerprint:  certFingerprint(cert),
 			Serial:       cert.SerialNumber.String(),
@@ -117,6 +120,7 @@ func parseK8sCert(certPEM []byte, ref string, knownCAs []*x509.Certificate) []cl
 			IssuerType:   issuerTypeFor(cert, knownCAs),
 			KeyAlgorithm: keyAlg,
 			KeyBits:      keyBits,
+			Chain:        &chain,
 		})
 	}
 	return certs

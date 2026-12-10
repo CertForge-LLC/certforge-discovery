@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/cachain"
 	"github.com/certforge-llc/certforge-discovery/fingerprint"
 	"github.com/certforge-llc/certforge-discovery/internal/client"
 )
@@ -123,13 +124,18 @@ func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certifica
 	pqcInfo, device := inspect(ctx, host, port, served, state, timeout, pqc, fp)
 
 	var certs []client.Cert
-	for _, cert := range state.PeerCertificates {
+	servedChain := cachain.FromCerts(state.PeerCertificates, "served")
+	for i, cert := range state.PeerCertificates {
 		if cert.IsCA || cert.NotAfter.Before(time.Now()) {
 			continue
 		}
 		nb := cert.NotBefore
 		na := cert.NotAfter
 		keyAlg, keyBits := certKeyInfo(cert)
+		var chain *cachain.Chain
+		if i == 0 { // the chain belongs to the first certificate
+			chain = &servedChain
+		}
 		certs = append(certs, client.Cert{
 			Fingerprint:  certFingerprint(cert),
 			Serial:       cert.SerialNumber.String(),
@@ -149,6 +155,7 @@ func probeTLS(ctx context.Context, host, port string, knownCAs []*x509.Certifica
 			KeyBits:      keyBits,
 			PQC:          pqcInfo,
 			Device:       device,
+			Chain:        chain,
 		})
 	}
 	return certs

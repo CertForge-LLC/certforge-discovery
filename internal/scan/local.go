@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/cachain"
 	"github.com/certforge-llc/certforge-discovery/internal/client"
 )
 
@@ -55,6 +56,7 @@ func parseLocalCerts(path string, knownCAs []*x509.Certificate) []client.Cert {
 	if err != nil {
 		return nil
 	}
+	all := cachain.ParsePEM(data)
 	var certs []client.Cert
 	for {
 		block, rest := pem.Decode(data)
@@ -72,6 +74,7 @@ func parseLocalCerts(path string, knownCAs []*x509.Certificate) []client.Cert {
 		nb := cert.NotBefore
 		na := cert.NotAfter
 		keyAlg, keyBits := certKeyInfo(cert)
+		chain := cachain.FromFile(cert, all)
 		certs = append(certs, client.Cert{
 			Fingerprint:  certFingerprint(cert),
 			Serial:       cert.SerialNumber.String(),
@@ -86,6 +89,7 @@ func parseLocalCerts(path string, knownCAs []*x509.Certificate) []client.Cert {
 			IssuerType:   issuerTypeFor(cert, knownCAs),
 			KeyAlgorithm: keyAlg,
 			KeyBits:      keyBits,
+			Chain:        &chain,
 		})
 	}
 	if len(certs) > 0 {

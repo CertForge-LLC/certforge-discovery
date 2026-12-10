@@ -3,6 +3,7 @@ module github.com/certforge-llc/certforge-discovery
 go 1.26.6
 
 require (
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261209163907-f33c338f61b1
 	golang.org/x/net v0.57.0
 	gopkg.in/yaml.v3 v3.0.1
 	k8s.io/apimachinery v0.29.3

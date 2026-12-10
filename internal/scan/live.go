@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/cachain"
 	"github.com/certforge-llc/certforge-discovery/fingerprint"
 	"github.com/certforge-llc/certforge-discovery/internal/client"
 )
@@ -67,6 +68,8 @@ func CheckLiveHost(ctx context.Context, host string, pqc PQCOptions, fp *fingerp
 		r.NotBefore, r.NotAfter = &nb, &na
 		r.Issuer = certIssuerName(leaf)
 		r.PQC, r.Device = inspect(ctx, host, "443", served, state, 4*time.Second, pqc, fp)
+		chain := cachain.FromCerts(certs, "served")
+		r.Chain = &chain
 		return r
 	}
 	r.Status = "unreachable"

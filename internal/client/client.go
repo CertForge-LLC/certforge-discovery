@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/cachain"
 	"github.com/certforge-llc/certforge-discovery/fingerprint"
 )
 
@@ -179,6 +180,9 @@ type Cert struct {
 
 	// Device is what serves this cert (tls_scan only).
 	Device *fingerprint.Device `json:"device,omitempty"`
+
+	// Chain is the CAs above this cert and their keys.
+	Chain *cachain.Chain `json:"ca_chain,omitempty"`
 }
 
 // PQC readiness levels, from best to worst. Key exchange only: ML-DSA
@@ -353,6 +357,7 @@ type LiveHostResult struct {
 
 	PQC    *PQCInfo            `json:"pqc,omitempty"`
 	Device *fingerprint.Device `json:"device,omitempty"`
+	Chain  *cachain.Chain      `json:"ca_chain,omitempty"`
 }
 
 // ClaimLiveCheck asks CertGov for a live check queued for this agent.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/certforge-llc/certforge-discovery/cachain"
 	"github.com/certforge-llc/certforge-discovery/internal/client"
 )
 
@@ -88,6 +89,8 @@ func ScanWindowsLocal(knownCAs []*x509.Certificate) []client.Cert {
 		fp := certFingerprint(sc.cert)
 		nb := sc.cert.NotBefore
 		na := sc.cert.NotAfter
+		keyAlg, keyBits := certKeyInfo(sc.cert)
+		chain := cachain.FromFile(sc.cert, nil)
 
 		certs = append(certs, client.Cert{
 			Fingerprint:  fp,
@@ -103,6 +106,9 @@ func ScanWindowsLocal(knownCAs []*x509.Certificate) []client.Cert {
 			SeenDeployed: deployed,
 			EKU:          ekuStrings(sc.cert),
 			IssuerType:   issuerTypeFor(sc.cert, knownCAs),
+			KeyAlgorithm: keyAlg,
+			KeyBits:      keyBits,
+			Chain:        &chain,
 		})
 	}
 

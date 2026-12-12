@@ -576,6 +576,7 @@ func runScan(ctx context.Context, opts scanOpts) ([]client.Cert, error) {
 		if len(pqc.HostLibs) > 0 {
 			info := &client.PQCInfo{CryptoLibs: pqc.HostLibs}
 			info.Readiness = scan.Readiness(info)
+			info.KeyExchangeReadiness = info.Readiness
 			for i := range localCerts {
 				localCerts[i].PQC = info
 			}

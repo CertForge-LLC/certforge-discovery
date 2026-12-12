@@ -173,10 +173,18 @@ type Cert struct {
 	SeenDeployed bool       `json:"seen_deployed"`
 	ScanHosts    string     `json:"scan_hosts"`
 	EKU          []string   `json:"eku"`
-	IssuerType   string     `json:"issuer_type,omitempty"`  // "internal_ca" when signed by a known internal CA
-	KeyAlgorithm string     `json:"key_algorithm,omitempty"` // "rsa" | "ec" | "ed25519"
+	IssuerType   string     `json:"issuer_type,omitempty"`   // "internal_ca" when signed by a known internal CA
+	KeyAlgorithm string     `json:"key_algorithm,omitempty"` // "rsa" | "ec" | "ed25519" | "ml-dsa-65" | ...
 	KeyBits      int        `json:"key_bits,omitempty"`      // e.g. 2048, 4096, 256, 384
-	PQC          *PQCInfo   `json:"pqc,omitempty"`           // post-quantum readiness of the endpoint/host serving this cert
+
+	// SignatureAlgorithm is what the issuer signed this cert with, e.g.
+	// "SHA256-RSA", "ECDSA-SHA384" or "ML-DSA-65".
+	SignatureAlgorithm string `json:"signature_algorithm,omitempty"`
+	// PQCCert is the post-quantum readiness of the certificate itself:
+	// PQCCertSigned or PQCCertReissue. It is independent of key exchange.
+	PQCCert string `json:"pqc_cert,omitempty"`
+
+	PQC *PQCInfo `json:"pqc,omitempty"` // post-quantum readiness of the endpoint/host serving this cert
 
 	// Device is what serves this cert (tls_scan only).
 	Device *fingerprint.Device `json:"device,omitempty"`
@@ -185,8 +193,16 @@ type Cert struct {
 	Chain *cachain.Chain `json:"ca_chain,omitempty"`
 }
 
-// PQC readiness levels, from best to worst. Key exchange only: ML-DSA
-// certificate support is reported separately in PQCInfo.MLDSA.
+// Post-quantum readiness has two separate signals:
+//
+//   - Key exchange (PQCInfo.KeyExchangeReadiness, also PQCInfo.Readiness):
+//     whether the server negotiates a hybrid ML-KEM key exchange. Fixing it is
+//     a server or TLS library change; the certificate stays the same.
+//   - Certificate signature (Cert.PQCCert, PQCInfo.CertReadiness): whether the
+//     certificate uses ML-DSA, SLH-DSA or a composite ML-DSA signature. Fixing
+//     it needs a re-issue from a CA that can sign with one.
+//
+// Key exchange levels, from best to worst.
 const (
 	PQCActive        = "pqc_active"     // endpoint negotiates a hybrid ML-KEM key exchange today
 	PQCConfigChange  = "config_change"  // TLS 1.3 and the TLS library has ML-KEM: enable it in config
@@ -196,10 +212,24 @@ const (
 	PQCUnknown       = "unknown"
 )
 
+// Certificate signature levels.
+const (
+	PQCCertSigned  = "pqc_signed"     // key and issuer signature are ML-DSA, SLH-DSA or composite ML-DSA
+	PQCCertReissue = "reissue_needed" // classical (RSA/ECDSA/EdDSA): re-issue from a PQC-capable CA
+)
+
 // PQCInfo describes how ready an endpoint (tls_scan) or host (local) is for
 // post-quantum TLS.
 type PQCInfo struct {
-	Readiness    string      `json:"readiness"`               // one of the PQC* constants
+	Readiness string `json:"readiness"` // key exchange level; kept for older CertGov servers, same as KeyExchangeReadiness
+
+	KeyExchangeReadiness string `json:"key_exchange_readiness,omitempty"` // PQCActive ... PQCLegacy, PQCUnknown
+	// CertReadiness is the certificate signature level of the endpoint:
+	// PQCCertSigned when the served cert is post-quantum or the endpoint also
+	// serves an ML-DSA cert to clients that ask for one (MLDSA "accepted").
+	CertReadiness string `json:"cert_readiness,omitempty"`
+	CertSignature string `json:"cert_signature,omitempty"` // signature algorithm of the served leaf cert
+
 	TLSVersion   string      `json:"tls_version,omitempty"`   // highest version the endpoint negotiated: "1.3", "1.2", ...
 	KeyExchange  string      `json:"key_exchange,omitempty"`  // group picked when offered a modern client's list (hybrid first)
 	HybridGroups []string    `json:"hybrid_groups,omitempty"` // PQ hybrid groups the endpoint accepted when offered alone

@@ -158,15 +158,31 @@ Public CAs are recognised with Mozilla's root list, which is built into the agen
 
 ## Post-quantum (PQC) readiness
 
-Every TLS-scanned endpoint also gets a post-quantum readiness level, sent to CertForge as `pqc.readiness` and shown in the `PQC` column of the table and CSV output.
+Post-quantum readiness is reported as two separate signals, because they are fixed in different ways:
+
+1. **Key exchange** (`pqc.key_exchange_readiness`, also sent as `pqc.readiness` for older CertGov servers; `PQC KEX` column). Whether the server negotiates a hybrid ML-KEM key exchange. This protects traffic recorded today from being decrypted later ("harvest now, decrypt later"). Fixing it is a server or TLS library change. **The certificate does not change**, so this is the quick win.
+2. **Certificate signature** (`pqc_cert` on every certificate from every source, and `pqc.cert_readiness` for a TLS endpoint; `PQC CERT` column). Whether the certificate itself is signed with a post-quantum algorithm. Fixing it needs a **re-issue from a CA that can sign with ML-DSA** (or SLH-DSA, or a composite ML-DSA algorithm), and clients that accept it.
+
+The table prints one summary line for each signal, and the CSV has a column for each.
+
+### Key exchange
 
 | Readiness | Meaning |
 |-----------|---------|
-| `pqc_active` | The endpoint completes a TLS 1.3 handshake using a hybrid ML-KEM key exchange (X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024) when a client offers only that. It is quantum-safe for key exchange today; the certificate itself is still classic RSA/ECDSA. CertGov shows this as "PQC Ready". |
+| `pqc_active` | The endpoint completes a TLS 1.3 handshake using a hybrid ML-KEM key exchange (X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024) when a client offers only that. It is quantum-safe for key exchange today. The certificate is judged separately below. |
 | `config_change` | TLS 1.3 without ML-KEM, but the TLS library on the host has ML-KEM (OpenSSL 3.5+, or a BoringSSL build with X25519MLKEM768). Turning it on is a config change. |
 | `upgrade_needed` | TLS 1.3 without ML-KEM, and the host's TLS library has no ML-KEM (for example OpenSSL 3.0 to 3.4). Upgrade the library first. |
 | `tls13_no_pqc` | TLS 1.3 without ML-KEM, and the library is unknown because the endpoint is on another machine. Run the agent on that host to split this into `config_change` or `upgrade_needed`. |
 | `legacy` | No TLS 1.3. ML-KEM needs TLS 1.3, so enable that first. |
+
+### Certificate signature
+
+| `pqc_cert` | Meaning |
+|------------|---------|
+| `pqc_signed` | The certificate's key and the issuer's signature both use ML-DSA (FIPS 204), SLH-DSA (FIPS 205) or a composite ML-DSA algorithm. For a TLS endpoint, `pqc.cert_readiness` is also `pqc_signed` when the `-pqc-mldsa` probe shows the endpoint serves an ML-DSA certificate to clients that ask for one, alongside its classical one. |
+| `reissue_needed` | The certificate is RSA, ECDSA or EdDSA, or a post-quantum key signed by a classical CA. It has to be re-issued by a PQC-capable CA. |
+
+Each certificate also carries `signature_algorithm` (for example `SHA256-RSA`, `ECDSA-SHA384` or `ML-DSA-65`), and `key_algorithm` names ML-DSA and SLH-DSA keys (for example `ml-dsa-65`).
 
 How it works:
 

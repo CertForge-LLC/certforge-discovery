@@ -57,16 +57,18 @@ func writeTable(w io.Writer, certs []client.Cert) error {
 		wSource  = 10
 		wStatus  = 10
 		wPQC     = 14
+		wCert    = 14
 		wDevice  = 28
 	)
 
-	header := fmt.Sprintf("%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
+	header := fmt.Sprintf("%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s",
 		wSubject, "SUBJECT",
 		wIssuer, "ISSUER",
 		wExpiry, "EXPIRES",
 		wSource, "SOURCE",
 		wStatus, "STATUS",
-		wPQC, "PQC",
+		wPQC, "PQC KEX",
+		wCert, "PQC CERT",
 		wDevice, "SERVED BY",
 	)
 	fmt.Fprintln(w, header)
@@ -93,13 +95,14 @@ func writeTable(w io.Writer, certs []client.Cert) error {
 		subject := truncate(c.Subject, wSubject)
 		issuer := truncate(shortIssuer(c.Issuer), wIssuer)
 
-		fmt.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n",
+		fmt.Fprintf(w, "%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s\n",
 			wSubject, subject,
 			wIssuer, issuer,
 			wExpiry, expiry,
 			wSource, c.Source,
 			wStatus, status,
 			wPQC, pqcReadiness(c),
+			wCert, dash(c.PQCCert),
 			wDevice, truncate(servedBy(c), wDevice),
 		)
 	}
@@ -134,12 +137,15 @@ func writeTable(w io.Writer, certs []client.Cert) error {
 	if line := pqcSummary(certs); line != "" {
 		fmt.Fprintln(w, line)
 	}
+	if line := pqcCertSummary(certs); line != "" {
+		fmt.Fprintln(w, line)
+	}
 	return nil
 }
 
-// pqcLabels are the readiness levels in report order with their table labels.
+// pqcLabels are the key exchange readiness levels in report order with their labels.
 var pqcLabels = []struct{ key, label string }{
-	{client.PQCActive, "PQC ready"},
+	{client.PQCActive, "hybrid ML-KEM on"},
 	{client.PQCConfigChange, "config change needed"},
 	{client.PQCUpgradeNeeded, "TLS library upgrade needed"},
 	{client.PQCTLS13NoPQC, "TLS 1.3 without ML-KEM"},
@@ -153,8 +159,39 @@ func pqcReadiness(c client.Cert) string {
 	return c.PQC.Readiness
 }
 
-// pqcSummary counts endpoints (not certs) by readiness, e.g.
-// "PQC readiness (3 endpoints): 1 PQC ready  •  2 legacy (no TLS 1.3)".
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// pqcCertSummary counts certificates by signature readiness, e.g.
+// "PQC certificates (4 cert(s)): 0 PQC-signed  •  4 re-issue needed (PQC-capable CA)".
+func pqcCertSummary(certs []client.Cert) string {
+	signed, reissue := 0, 0
+	seen := map[string]bool{}
+	for _, c := range certs {
+		if c.PQCCert == "" || seen[c.Fingerprint] {
+			continue
+		}
+		seen[c.Fingerprint] = true
+		switch c.PQCCert {
+		case client.PQCCertSigned:
+			signed++
+		case client.PQCCertReissue:
+			reissue++
+		}
+	}
+	if signed+reissue == 0 {
+		return ""
+	}
+	return fmt.Sprintf("PQC certificate signature (%d cert(s)): %d PQC-signed  •  %d re-issue needed (PQC-capable CA)",
+		signed+reissue, signed, reissue)
+}
+
+// pqcSummary counts endpoints (not certs) by key exchange readiness, e.g.
+// "PQC key exchange (3 endpoint(s)): 1 hybrid ML-KEM on  •  2 legacy (no TLS 1.3)".
 func pqcSummary(certs []client.Cert) string {
 	counts := map[string]int{}
 	seen := map[string]bool{}
@@ -176,7 +213,7 @@ func pqcSummary(certs []client.Cert) string {
 			parts = append(parts, fmt.Sprintf("%d %s", n, l.label))
 		}
 	}
-	return fmt.Sprintf("PQC readiness (%d endpoint(s)): %s", total, strings.Join(parts, "  •  "))
+	return fmt.Sprintf("PQC key exchange (%d endpoint(s)): %s", total, strings.Join(parts, "  •  "))
 }
 
 func writeCSV(w io.Writer, certs []client.Cert) error {
@@ -185,7 +222,8 @@ func writeCSV(w io.Writer, certs []client.Cert) error {
 		"Subject", "SANs", "Issuer", "Serial",
 		"Not Before", "Not After", "Days Until Expiry",
 		"Source", "Source Detail", "Seen Deployed", "EKU", "Fingerprint",
-		"PQC Readiness", "TLS Version", "Key Exchange", "PQC Hybrid Groups", "ML-DSA",
+		"PQC Key Exchange Readiness", "TLS Version", "Key Exchange", "PQC Hybrid Groups",
+		"PQC Certificate Readiness", "Signature Algorithm", "Key Algorithm", "ML-DSA",
 		"Served By", "Served By Confidence", "Served By Category", "Backend", "Served By Evidence",
 	})
 	now := time.Now()
@@ -211,6 +249,7 @@ func writeCSV(w io.Writer, certs []client.Cert) error {
 			pqcCol(c, func(p *client.PQCInfo) string { return p.TLSVersion }),
 			pqcCol(c, func(p *client.PQCInfo) string { return p.KeyExchange }),
 			pqcCol(c, func(p *client.PQCInfo) string { return strings.Join(p.HybridGroups, ";") }),
+			c.PQCCert, c.SignatureAlgorithm, c.KeyAlgorithm,
 			pqcCol(c, func(p *client.PQCInfo) string { return p.MLDSA }),
 			servedBy(c),
 			deviceCol(c, func(d *fingerprint.Device) string { return d.Confidence }),
@@ -227,9 +266,9 @@ func writeJSON(w io.Writer, certs []client.Cert) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(map[string]any{
-		"generated_at":  time.Now().UTC().Format(time.RFC3339),
-		"count":         len(certs),
-		"certificates":  certs,
+		"generated_at": time.Now().UTC().Format(time.RFC3339),
+		"count":        len(certs),
+		"certificates": certs,
 	})
 }
 

@@ -76,20 +76,22 @@ func parseLocalCerts(path string, knownCAs []*x509.Certificate) []client.Cert {
 		keyAlg, keyBits := certKeyInfo(cert)
 		chain := cachain.FromFile(cert, all)
 		certs = append(certs, client.Cert{
-			Fingerprint:  certFingerprint(cert),
-			Serial:       cert.SerialNumber.String(),
-			Issuer:       certIssuerName(cert),
-			Subject:      cert.Subject.CommonName,
-			SANs:         sanList(cert),
-			NotBefore:    &nb,
-			NotAfter:     &na,
-			Source:       "local",
-			SourceDetail: path,
-			EKU:          ekuStrings(cert),
-			IssuerType:   issuerTypeFor(cert, knownCAs),
-			KeyAlgorithm: keyAlg,
-			KeyBits:      keyBits,
-			Chain:        &chain,
+			Fingerprint:        certFingerprint(cert),
+			Serial:             cert.SerialNumber.String(),
+			Issuer:             certIssuerName(cert),
+			Subject:            cert.Subject.CommonName,
+			SANs:               sanList(cert),
+			NotBefore:          &nb,
+			NotAfter:           &na,
+			Source:             "local",
+			SourceDetail:       path,
+			EKU:                ekuStrings(cert),
+			IssuerType:         issuerTypeFor(cert, knownCAs),
+			KeyAlgorithm:       keyAlg,
+			KeyBits:            keyBits,
+			SignatureAlgorithm: certSignatureAlgorithm(cert),
+			PQCCert:            CertPQCReadiness(cert),
+			Chain:              &chain,
 		})
 	}
 	if len(certs) > 0 {

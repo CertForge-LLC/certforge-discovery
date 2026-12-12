@@ -82,6 +82,9 @@ func certKeyInfo(cert *x509.Certificate) (string, int) {
 	case ed25519.PublicKey:
 		return "ed25519", 256
 	default:
+		if n := pqcKeyName(cert); n != "" {
+			return strings.ToLower(n), 0
+		}
 		return "", 0
 	}
 }

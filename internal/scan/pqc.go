@@ -75,6 +75,15 @@ func probePQC(ctx context.Context, addr, sni string, state tls.ConnectionState, 
 		}
 	}
 	info.Readiness = Readiness(info)
+	info.KeyExchangeReadiness = info.Readiness
+	if len(state.PeerCertificates) > 0 {
+		leaf := state.PeerCertificates[0]
+		info.CertSignature = certSignatureAlgorithm(leaf)
+		info.CertReadiness = CertPQCReadiness(leaf)
+	}
+	if info.MLDSA == "accepted" {
+		info.CertReadiness = client.PQCCertSigned // also serves an ML-DSA cert to PQC clients
+	}
 	return info
 }
 
@@ -85,7 +94,7 @@ func curveName(id tls.CurveID) string {
 	return id.String()
 }
 
-// Readiness turns probe results into a single readiness level.
+// Readiness turns probe results into the key exchange readiness level.
 func Readiness(info *client.PQCInfo) string {
 	switch {
 	case len(info.HybridGroups) > 0:

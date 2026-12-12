@@ -41,7 +41,7 @@ func fakeCert(t *testing.T, sigOID, keyOID asn1.ObjectIdentifier) *x509.Certific
 		Issuer:   asn1.RawValue{FullBytes: name},
 		Validity: validity{time.Now().Add(-time.Hour).UTC().Truncate(time.Second), time.Now().Add(time.Hour).UTC().Truncate(time.Second)},
 		Subject:  asn1.RawValue{FullBytes: name},
-		SPKI:     spki{pkix.AlgorithmIdentifier{Algorithm: keyOID}, asn1.BitString{Bytes: make([]byte, 64), BitLength: 512}},
+		SPKI:     spki{pkix.AlgorithmIdentifier{Algorithm: keyOID}, asn1.BitString{Bytes: make([]byte, keyLen(keyOID)), BitLength: 8 * keyLen(keyOID)}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +59,22 @@ func fakeCert(t *testing.T, sigOID, keyOID asn1.ObjectIdentifier) *x509.Certific
 		t.Fatalf("parse: %v", err)
 	}
 	return cert
+}
+
+// keyLen is the real public key size for the algorithm, since newer Go
+// versions parse ML-DSA keys and reject a wrong length.
+func keyLen(oid asn1.ObjectIdentifier) int {
+	switch oid.String() {
+	case "2.16.840.1.101.3.4.3.17":
+		return 1312 // ML-DSA-44
+	case "2.16.840.1.101.3.4.3.18":
+		return 1952 // ML-DSA-65
+	case "2.16.840.1.101.3.4.3.19":
+		return 2592 // ML-DSA-87
+	case "2.16.840.1.101.3.4.3.20":
+		return 32 // SLH-DSA-SHA2-128s
+	}
+	return 64
 }
 
 var (

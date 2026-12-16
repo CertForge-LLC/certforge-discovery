@@ -366,10 +366,12 @@ func (c *Client) post(path string, body []byte, out any) error {
 }
 
 // LiveCheckWork is a live check CertGov queued for this agent: hostnames to
-// TLS-check on port 443. RunID is empty when there is nothing to do.
+// TLS-check. Ports overrides the agent's default port list when set. RunID is
+// empty when there is nothing to do.
 type LiveCheckWork struct {
 	RunID     string   `json:"run_id"`
 	Hosts     []string `json:"hosts"`
+	Ports     []string `json:"ports,omitempty"`
 	HTTPProbe *bool    `json:"http_probe"` // see ScanConfig
 }
 
@@ -388,6 +390,10 @@ type LiveHostResult struct {
 	PQC    *PQCInfo            `json:"pqc,omitempty"`
 	Device *fingerprint.Device `json:"device,omitempty"`
 	Chain  *cachain.Chain      `json:"ca_chain,omitempty"`
+
+	// OtherPorts lists the host's other ports that served a certificate; the
+	// fields above describe the first port that did (443 when it does).
+	OtherPorts []LiveHostResult `json:"other_ports,omitempty"`
 }
 
 // ClaimLiveCheck asks CertGov for a live check queued for this agent.

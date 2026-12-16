@@ -303,9 +303,12 @@ func shortIssuer(issuer string) string {
 	return issuer
 }
 
+// truncate shortens s to at most n characters (runes, not bytes, so a
+// subject like "Zürich" is never cut in the middle of a character).
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return s[:n-1] + "…"
+	return string(r[:n-1]) + "…"
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/certforge-llc/certforge-discovery/cachain"
@@ -42,7 +43,7 @@ func (c *Client) SetPollInterval(seconds int) {
 // New returns a bearer-token client (legacy mode).
 func New(baseURL, apiKey, version string) *Client {
 	return &Client{
-		dashURL: baseURL,
+		dashURL: strings.TrimRight(baseURL, "/"),
 		apiKey:  apiKey,
 		version: version,
 		http:    &http.Client{Timeout: 30 * time.Second},
@@ -83,8 +84,8 @@ func NewMTLS(dashURL, mtlsURL, certFile, keyFile, caFile, version string) (*Clie
 
 	transport := &http.Transport{TLSClientConfig: tlsCfg}
 	return &Client{
-		dashURL: dashURL,
-		mtlsURL: mtlsURL,
+		dashURL: strings.TrimRight(dashURL, "/"),
+		mtlsURL: strings.TrimRight(mtlsURL, "/"),
 		version: version,
 		http:    &http.Client{Timeout: 30 * time.Second, Transport: transport},
 		useMTLS: true,

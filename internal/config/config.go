@@ -2,8 +2,11 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,33 +58,16 @@ func (c *Config) MTLSEndpoint() string {
 	}
 	// Legacy fallback: derive host from CertForgeURL.
 	// e.g. https://app.certgovernance.app → https://app.certgovernance.app:8443
-	base := c.CertForgeURL
-	if idx := indexAfterScheme(base); idx >= 0 {
-		host := base[idx:]
-		if i := lastColon(host); i >= 0 {
-			host = host[:i]
-		}
-		return base[:idx] + fmt.Sprintf("%s:%d", host, port)
+	// The URL may carry a port, a path or a trailing slash ("https://host/");
+	// only its host is kept.
+	base := strings.TrimSpace(c.CertForgeURL)
+	if !strings.Contains(base, "://") {
+		base = "https://" + base
 	}
-	return fmt.Sprintf("%s:%d", base, port)
-}
-
-func indexAfterScheme(url string) int {
-	for _, pfx := range []string{"https://", "http://"} {
-		if strings.HasPrefix(url, pfx) {
-			return len(pfx)
-		}
+	if u, err := url.Parse(base); err == nil && u.Hostname() != "" {
+		return "https://" + net.JoinHostPort(u.Hostname(), strconv.Itoa(port))
 	}
-	return -1
-}
-
-func lastColon(s string) int {
-	for i := len(s) - 1; i >= 0; i-- {
-		if s[i] == ':' {
-			return i
-		}
-	}
-	return -1
+	return fmt.Sprintf("%s:%d", strings.TrimRight(c.CertForgeURL, "/"), port)
 }
 
 // DefaultPath returns the default config file path.
@@ -102,6 +88,9 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
+	// "https://app.example/" would otherwise build "https://app.example//api/v1/..." URLs
+	// with a double slash.
+	cfg.CertForgeURL = strings.TrimRight(strings.TrimSpace(cfg.CertForgeURL), "/")
 	if cfg.CertForgeURL == "" {
 		return nil, fmt.Errorf("certforge_url is required")
 	}

@@ -175,8 +175,33 @@ func TestAppInCommandAndVersions(t *testing.T) {
 }
 
 func TestCheckLiveHostReportsNothingWhenUnreachable(t *testing.T) {
-	r := CheckLiveHost(context.Background(), "nothing.invalid", PQCOptions{Enabled: true}, &fingerprint.Options{HTTP: true})
+	r := CheckLiveHost(context.Background(), "nothing.invalid", nil, PQCOptions{Enabled: true}, &fingerprint.Options{HTTP: true})
 	if r.Status != "unreachable" || r.Device != nil || r.PQC != nil {
 		t.Errorf("got %+v", r)
+	}
+}
+
+func TestCheckLiveHostTriesEveryPort(t *testing.T) {
+	a := httptest.NewTLSServer(http.NotFoundHandler())
+	defer a.Close()
+	b := httptest.NewTLSServer(http.NotFoundHandler())
+	defer b.Close()
+	closed, _ := net.Listen("tcp", "127.0.0.1:0")
+	_, closedPort, _ := net.SplitHostPort(closed.Addr().String())
+	closed.Close()
+	_, pa, _ := net.SplitHostPort(a.Listener.Addr().String())
+	_, pb, _ := net.SplitHostPort(b.Listener.Addr().String())
+
+	r := CheckLiveHost(context.Background(), "127.0.0.1", []string{closedPort, pa, pb}, PQCOptions{}, nil)
+	if r.Status != "serving" || r.Addr != "127.0.0.1:"+pa {
+		t.Fatalf("primary = %+v", r)
+	}
+	if len(r.OtherPorts) != 1 || r.OtherPorts[0].Addr != "127.0.0.1:"+pb || r.OtherPorts[0].Serial == "" {
+		t.Fatalf("other ports = %+v", r.OtherPorts)
+	}
+
+	r = CheckLiveHost(context.Background(), "127.0.0.1", []string{closedPort}, PQCOptions{}, nil)
+	if r.Status != "unreachable" || r.Error != "connection refused on port "+closedPort {
+		t.Fatalf("closed = %+v", r)
 	}
 }

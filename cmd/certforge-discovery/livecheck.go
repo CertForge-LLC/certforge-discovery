@@ -62,7 +62,7 @@ func runLiveCheck(ctx context.Context, c *client.Client, work *client.LiveCheckW
 		go func() {
 			defer wg.Done()
 			for h := range jobs {
-				out <- scan.CheckLiveHost(ctx, h, pqc, fp)
+				out <- scan.CheckLiveHost(ctx, h, work.Ports, pqc, fp)
 			}
 		}()
 	}

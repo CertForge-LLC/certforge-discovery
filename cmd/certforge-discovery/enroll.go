@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,11 +11,13 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,20 +28,20 @@ import (
 )
 
 // cmdEnroll exchanges a one-time enrollment token for an mTLS client certificate.
-// Usage: certforge-discovery enroll -token <otp> [-url <certforge-url>] [-config <path>] [-label <name>]
+// Usage: certforge-discovery enroll [-token <otp>] [-url <certforge-url>] [-ca <file>] [-config <path>] [-label <name>]
 func cmdEnroll(args []string) {
 	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
-	token := fs.String("token", "", "one-time enrollment token from CertForge Settings (required)")
+	token := fs.String("token", "", "one-time enrollment token. Leave it out to be asked for it, or set "+envEnrollToken)
+	caFile := fs.String("ca", "", "PEM file with the CA that signed the server's certificate, for a self-hosted server with a private CA")
 	certforgeURL := fs.String("url", defaultBaseURL, "CertForge URL (dashboard port, e.g. https://app.certgov.app)")
 	mtlsPort := fs.Int("mtls-port", 8443, "CertForge mTLS port (used after enrollment, not for the enroll call itself)")
 	cfgPath := fs.String("config", config.DefaultPath(), "config file path to update after enrollment")
 	label := fs.String("label", "discovery", "label for this agent in CertForge")
 	_ = fs.Parse(args)
 
-	if *token == "" {
-		fmt.Fprintln(os.Stderr, "error: -token is required")
-		fmt.Fprintln(os.Stderr, "  Generate one in CertForge → Settings → Agent Tokens")
-		fmt.Fprintln(os.Stderr, "  then run: certforge-discovery enroll -token <otp>")
+	otp, err := enrollmentToken(*token, os.Getenv(envEnrollToken), os.Stdin)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -71,47 +74,12 @@ func cmdEnroll(args []string) {
 	}
 	csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}))
 
-	// 3. POST to /v1/agent/enroll on the regular HTTPS port (443 via reverse proxy).
-	// Enrollment is a bootstrap call — the client doesn't have a cert yet, so it
-	// cannot connect to the mTLS port (which requires a client cert). The OTP in the
-	// request body authenticates this call. InsecureSkipVerify is used here only
-	// because we don't yet have the server CA pinned; the CA cert returned in the
-	// response is saved and used for all future mTLS calls.
-	enrollURL := strings.TrimRight(*certforgeURL, "/") + "/v1/agent/enroll"
-	fmt.Printf("Enrolling with CertForge at %s...\n", enrollURL)
-
-	payload, _ := json.Marshal(map[string]string{
-		"token":   *token,
-		"csr_pem": csrPEM,
-		"label":   *label,
-	})
-	hc := &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec — bootstrap only, CA pinned after
-		},
-	}
-	resp, err := hc.Post(enrollURL, "application/json", bytes.NewReader(payload))
+	// 3. Send the CSR to the regular HTTPS port. The mTLS port needs the client
+	// certificate this call returns.
+	fmt.Printf("Enrolling with CertForge at %s...\n", *certforgeURL)
+	result, err := requestEnrollment(*certforgeURL, *caFile, enrollRequest{Token: otp, CSRPEM: csrPEM, Label: *label})
 	if err != nil {
-		log.Fatalf("enroll request: %v", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(resp.Body)
-		log.Fatalf("enroll failed (%s): %s", resp.Status, b)
-	}
-
-	var result struct {
-		CertPEM        string `json:"cert_pem"`
-		CAPEM          string `json:"ca_pem"`
-		MTLSEndpoint   string `json:"mtls_endpoint"`    // host:port for mTLS (e.g. usagent.certgov.app:8443)
-		MTLSServerCert string `json:"mtls_server_cert"` // mTLS server TLS cert PEM — pin for server verification
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		log.Fatalf("decode response: %v", err)
-	}
-	if result.CertPEM == "" || result.CAPEM == "" {
-		log.Fatalf("enrollment response missing cert_pem or ca_pem")
+		log.Fatalf("enroll: %v", err)
 	}
 
 	// 4. Persist key, cert, and CA cert.
@@ -140,8 +108,10 @@ func cmdEnroll(args []string) {
 	}
 
 	// Parse and show cert details.
-	certBlock, _ := pem.Decode([]byte(result.CertPEM))
-	cert, _ := x509.ParseCertificate(certBlock.Bytes)
+	var cert *x509.Certificate
+	if block, _ := pem.Decode([]byte(result.CertPEM)); block != nil {
+		cert, _ = x509.ParseCertificate(block.Bytes)
+	}
 
 	fmt.Println("\n✅ Enrollment successful!")
 	fmt.Printf("   Client cert:   %s\n", certPath)
@@ -217,6 +187,104 @@ func cmdEnroll(args []string) {
 	fmt.Println()
 	fmt.Println("  Or start the agent (polls on your configured interval):")
 	fmt.Println("    certforge-discovery agent")
+}
+
+// envEnrollToken holds the token for scripted installs. Other users of the
+// computer can read a command line, but not the environment.
+const envEnrollToken = "CERTGOV_ENROLL_TOKEN"
+
+// enrollmentToken takes the token from -token, the environment, or a line on
+// stdin, in that order.
+func enrollmentToken(flagValue, env string, in io.Reader) (string, error) {
+	for _, t := range []string{flagValue, env} {
+		if t = strings.TrimSpace(t); t != "" {
+			return t, nil
+		}
+	}
+	fmt.Fprint(os.Stderr, "Enrollment token: ")
+	line, _ := bufio.NewReader(in).ReadString('\n')
+	if line = strings.TrimSpace(line); line == "" {
+		return "", errors.New("no enrollment token: create one in CertForge under Integrations > Connector Agents > Enroll Agent")
+	}
+	return line, nil
+}
+
+type enrollRequest struct {
+	Token  string `json:"token"`
+	CSRPEM string `json:"csr_pem"`
+	Label  string `json:"label"`
+}
+
+type enrollResponse struct {
+	CertPEM        string `json:"cert_pem"`
+	CAPEM          string `json:"ca_pem"`
+	MTLSEndpoint   string `json:"mtls_endpoint"`    // host:port for mTLS (e.g. usagent.certgov.app:8443)
+	MTLSServerCert string `json:"mtls_server_cert"` // mTLS server TLS cert PEM, pinned for server verification
+}
+
+// requestEnrollment exchanges the token and CSR for a client certificate. The
+// answer says which server certificate to trust from then on, so the server
+// has to prove who it is here. caFile adds a private CA to the system's.
+func requestEnrollment(baseURL, caFile string, req enrollRequest) (*enrollResponse, error) {
+	u, err := url.Parse(strings.TrimRight(baseURL, "/"))
+	if err != nil || u.Host == "" {
+		return nil, fmt.Errorf("%q is not a server address. Use one like https://app.certgov.app", baseURL)
+	}
+	if h := u.Hostname(); u.Scheme != "https" && !(u.Scheme == "http" && (h == "localhost" || h == "127.0.0.1" || h == "::1")) {
+		return nil, fmt.Errorf("%s is not an https address. Enrollment needs https", baseURL)
+	}
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if caFile != "" {
+		caPEM, err := os.ReadFile(caFile)
+		if err != nil {
+			return nil, fmt.Errorf("read the CA file: %w", err)
+		}
+		pool, err := x509.SystemCertPool()
+		if err != nil {
+			pool = x509.NewCertPool()
+		}
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, fmt.Errorf("%s has no PEM certificate", caFile)
+		}
+		tlsCfg.RootCAs = pool
+	}
+	hc := &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: tlsCfg},
+		// The token is for the server that was named, not one it points to.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := hc.Post(u.String()+"/v1/agent/enroll", "application/json", bytes.NewReader(payload))
+	if err != nil {
+		var certErr *tls.CertificateVerificationError
+		if errors.As(err, &certErr) {
+			return nil, fmt.Errorf("the server's certificate could not be verified (%w). If your server uses a private CA, pass its certificate with -ca <file>", certErr.Err)
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, fmt.Errorf("read the server's answer: %w", err)
+	}
+	if loc := resp.Header.Get("Location"); resp.StatusCode/100 == 3 && loc != "" {
+		return nil, fmt.Errorf("the server redirects to %s. Use that server's address with -url", loc)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the server answered %s: %s", resp.Status, bytes.TrimSpace(body))
+	}
+	var out enrollResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("the server's answer can't be read: %w", err)
+	}
+	if out.CertPEM == "" || out.CAPEM == "" {
+		return nil, errors.New("the server's answer has no certificate")
+	}
+	return &out, nil
 }
 
 func buildMTLSURL(baseURL string, port int) string {

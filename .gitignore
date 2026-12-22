@@ -1,5 +1,6 @@
 # Binaries
 /certforge-discovery
+/certforge-discovery-*-*
 dist/
 
 # macOS

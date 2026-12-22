@@ -77,10 +77,13 @@ mTLS connects directly to the CertForge agent endpoint on port 8443, bypassing C
 
 ```bash
 certforge-discovery enroll \
-  -token  <one-time-token>        \
   -url    https://app.certgov.app \
   -label  prod-scanner
 ```
+
+The command asks for the token. In a script, set `CERTGOV_ENROLL_TOKEN` instead.
+
+The server's certificate is checked during enrollment. If you run your own server with a private CA, add `-ca <file>` with that CA's certificate (PEM).
 
 This writes `client.crt`, `client.key`, and `server.crt` to `~/.certforge-discovery/` and updates `~/.certforge-discovery/config.yaml` with the `mtls_*` fields automatically.
 
@@ -203,7 +206,7 @@ certforge_url: https://app.certgov.app
 # ── Authentication — choose one ──────────────────────────────────────────────
 
 # Option A: mTLS client certificate (recommended)
-# Written by: certforge-discovery enroll -token <otp> -url ... -label ...
+# Written by: certforge-discovery enroll -url ... -label ...
 mtls_host: usagent.certgov.app   # printed by the enroll command
 mtls_port: 8443                   # 8443 prod · 8444 preview/dev
 mtls_cert: ~/.certforge-discovery/client.crt
